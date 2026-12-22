@@ -6,7 +6,6 @@ import {
   provideBrowserGlobalErrorListeners,
 } from '@angular/core';
 import { provideRouter, withComponentInputBinding } from '@angular/router';
-import { firstValueFrom } from 'rxjs';
 
 import { routes } from './app.routes';
 import { authInterceptor } from './interceptors/auth.interceptor';
@@ -21,7 +20,7 @@ export const appConfig: ApplicationConfig = {
     // withInterceptors: todas las peticiones de HttpClient pasan por authInterceptor,
     // que les añade el token (ver interceptors/auth.interceptor.ts)
     provideHttpClient(withInterceptors([authInterceptor])),
-    // Al iniciar, renovamos la sesión si el navegador conserva la cookie necesaria.
+    // Al iniciar, comprobamos la sesión SSO con Keycloak y verificamos el rol ADMIN.
     provideAppInitializer(() => inject(AuthService).restoreSession()),
   ],
 };

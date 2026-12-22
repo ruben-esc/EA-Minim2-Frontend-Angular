@@ -21,6 +21,11 @@
   color: #455a64;
 }
 
+.status.banned {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
 .role-cell {
   display: inline-flex;
   flex-direction: column;

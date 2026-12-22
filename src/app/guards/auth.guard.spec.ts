@@ -6,12 +6,17 @@ import {
   UrlTree,
   provideRouter,
 } from '@angular/router';
-import { provideHttpClient } from '@angular/common/http';
 
-import { activityPublisherGuard, adminGuard, authGuard, guestGuard } from './auth.guard';
+import { AuthService } from '../services/auth.service';
+import { adminGuard, authGuard, guestGuard } from './auth.guard';
 
 describe('auth guards', () => {
-  // Un guard funcional usa inject(), así que hay que llamarlo dentro de un contexto de inyección
+  let mockAuth: {
+    isLoggedIn: ReturnType<typeof vi.fn>;
+    isAdmin: ReturnType<typeof vi.fn>;
+    clearLocalSession: ReturnType<typeof vi.fn>;
+  };
+
   function run(guard: CanActivateFn, url = '/activities'): boolean | UrlTree {
     return TestBed.runInInjectionContext(
       () =>
@@ -19,76 +24,47 @@ describe('auth guards', () => {
     );
   }
 
-  function loginAs(role: 'user' | 'admin' | 'store_host'): void {
-    localStorage.setItem('user', JSON.stringify({ _id: 'u1', name: 'X', email: 'x@y.z', role }));
-  }
+  function setup(loggedIn: boolean, admin: boolean): void {
+    mockAuth = {
+      isLoggedIn: vi.fn(() => loggedIn),
+      isAdmin: vi.fn(() => admin),
+      clearLocalSession: vi.fn(),
+    };
 
-  beforeEach(() => localStorage.clear());
-  afterEach(() => localStorage.clear());
-
-  function setup(): void {
-    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideRouter([])] });
+    TestBed.configureTestingModule({
+      providers: [provideRouter([]), { provide: AuthService, useValue: mockAuth }],
+    });
   }
 
   it('authGuard sends a visitor without a session to the login, remembering the url', () => {
-    setup();
+    setup(false, false);
     const result = run(authGuard, '/activities');
     expect(result.toString()).toBe('/login?returnUrl=%2Factivities');
   });
 
-  it('authGuard lets a user with a session in', () => {
-    loginAs('user');
-    setup();
+  it('authGuard lets an authenticated admin in', () => {
+    setup(true, true);
     expect(run(authGuard)).toBe(true);
   });
 
-  it('adminGuard sends a user back to the home page', () => {
-    loginAs('user');
-    setup();
-    expect(run(adminGuard).toString()).toBe('/');
+  it('adminGuard clears session and redirects non-admin users to login', () => {
+    setup(false, false);
+    expect(run(adminGuard).toString()).toBe('/login');
+    expect(mockAuth.clearLocalSession).toHaveBeenCalledTimes(1);
   });
 
   it('adminGuard lets an admin in', () => {
-    loginAs('admin');
-    setup();
+    setup(true, true);
     expect(run(adminGuard)).toBe(true);
   });
 
-  it('adminGuard accepts the admin role regardless of capitalization', () => {
-    localStorage.setItem(
-      'user',
-      JSON.stringify({ _id: 'u1', name: 'X', email: 'x@y.z', role: 'AdMiN' }),
-    );
-    setup();
-    expect(run(adminGuard)).toBe(true);
-  });
-
-  it('activityPublisherGuard lets a store host publish activities', () => {
-    loginAs('store_host');
-    setup();
-    expect(run(activityPublisherGuard)).toBe(true);
-  });
-
-  it('activityPublisherGuard lets an admin publish activities', () => {
-    loginAs('admin');
-    setup();
-    expect(run(activityPublisherGuard)).toBe(true);
-  });
-
-  it('activityPublisherGuard sends a regular user back to the home page', () => {
-    loginAs('user');
-    setup();
-    expect(run(activityPublisherGuard).toString()).toBe('/');
-  });
-
-  it('guestGuard sends a user with a session to the home page', () => {
-    loginAs('user');
-    setup();
+  it('guestGuard sends an authenticated admin to the home page', () => {
+    setup(true, true);
     expect(run(guestGuard).toString()).toBe('/');
   });
 
   it('guestGuard lets a visitor without a session in', () => {
-    setup();
+    setup(false, false);
     expect(run(guestGuard)).toBe(true);
   });
 });

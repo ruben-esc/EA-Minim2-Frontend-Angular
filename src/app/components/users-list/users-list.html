@@ -105,8 +105,18 @@
             </div>
           </td>
           <td>
-            <span class="status" [class.inactive]="user.deletedAt != null">
-              {{ user.deletedAt != null ? 'Eliminado' : user.isBanned ? 'Bloqueado' : 'Activo' }}
+            <span
+              class="status"
+              [class.inactive]="user.deleted === true || (user.deletedAt !== null && user.deletedAt !== undefined)"
+              [class.banned]="user.deleted !== true && (user.deletedAt === null || user.deletedAt === undefined) && user.isBanned === true"
+            >
+              {{
+                user.deleted === true || (user.deletedAt !== null && user.deletedAt !== undefined)
+                  ? 'Eliminado'
+                  : user.isBanned === true
+                    ? 'Bloqueado'
+                    : 'Activo'
+              }}
             </span>
           </td>
           <td class="actions">

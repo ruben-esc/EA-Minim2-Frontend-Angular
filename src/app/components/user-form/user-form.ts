@@ -29,6 +29,7 @@ export class UserForm implements OnInit {
     email: ['', [Validators.required, Validators.email]],
     role: ['USER' as UserRole, Validators.required],
     password: [''],
+    isBanned: [false],
   });
 
   ngOnInit(): void {
@@ -68,12 +69,13 @@ export class UserForm implements OnInit {
     }
 
     const id = this.id();
-    const { name, email, role, password } = this.form.getRawValue();
+    const { name, email, role, password, isBanned } = this.form.getRawValue();
     // Se limpian los espacios y solo se envía la contraseña si se ha escrito una.
     const payload: UserInput = {
       name: name.trim(),
       email: email.trim(),
       role,
+      isBanned,
       ...(password ? { password } : {}),
     };
     const request = id
@@ -97,6 +99,7 @@ export class UserForm implements OnInit {
       name: user.name,
       email: user.email,
       role: user.role,
+      isBanned: Boolean(user.isBanned),
     });
   }
 }

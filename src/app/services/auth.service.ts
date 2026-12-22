@@ -1,107 +1,126 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { Observable, finalize, firstValueFrom, map, tap } from 'rxjs';
+import Keycloak from 'keycloak-js';
+import { Observable, firstValueFrom, from } from 'rxjs';
 
 import { environment } from '../../environments/environment';
-import {
-  LoginRequest,
-  LoginResponse,
-  RefreshResponse,
-  User,
-} from '../models';
-
-const USER_KEY = 'user';
-
-function readStoredUser(): User | null {
-  const stored = localStorage.getItem(USER_KEY);
-  if (!stored) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(stored) as User;
-    return parsed?.role?.toUpperCase() === 'ADMIN' ? parsed : null;
-  } catch {
-    return null;
-  }
-}
+import { User } from '../models';
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private http = inject(HttpClient);
   private router = inject(Router);
-  private baseUrl = `${environment.apiUrl}/auth`;
+
+  private keycloak = new Keycloak({
+    url: environment.keycloak.url,
+    realm: environment.keycloak.realm,
+    clientId: environment.keycloak.clientId,
+  });
 
   private accessToken = signal<string | null>(null);
-  private currentUser = signal<User | null>(readStoredUser());
+  private currentUser = signal<User | null>(null);
+  private deniedMessage = signal<string>('');
+
   readonly user = this.currentUser.asReadonly();
+  readonly accessDeniedError = this.deniedMessage.asReadonly();
 
-  readonly isLoggedIn = computed(() => this.accessToken() !== null && this.isAdmin());
   readonly isAdmin = computed(() => this.currentUser()?.role?.toUpperCase() === 'ADMIN');
+  readonly isLoggedIn = computed(() => this.accessToken() !== null && this.isAdmin());
 
-  // POST /auth/backoffice/login. Solo permite acceso a cuentas ADMIN
-  login(credentials: LoginRequest): Observable<LoginResponse> {
-    return this.http
-      .post<LoginResponse>(`${this.baseUrl}/backoffice/login`, credentials, { withCredentials: true })
-      .pipe(
-        tap((response) => {
-          if (response.user?.role?.toUpperCase() !== 'ADMIN') {
-            this.clearLocalSession();
-            throw new Error('Acceso denegado: este panel es exclusivo para administradores.');
-          }
-          this.accessToken.set(response.token);
-          localStorage.setItem(USER_KEY, JSON.stringify(response.user));
-          this.currentUser.set(response.user);
-        }),
-      );
+  // Inicia sesión redirigiendo a Keycloak (OIDC + PKCE)
+  async login(returnUrl?: string): Promise<void> {
+    const targetPath = returnUrl?.startsWith('/') && !returnUrl.startsWith('//') ? returnUrl : '/';
+    await this.keycloak.login({
+      redirectUri: `${window.location.origin}${targetPath}`,
+    });
   }
 
-  // POST /auth/refresh
+  // Renueva el access token a través de Keycloak
   refresh(): Observable<string> {
-    return this.http
-      .post<RefreshResponse>(`${this.baseUrl}/refresh`, {}, { withCredentials: true })
-      .pipe(
-        tap((response) => this.accessToken.set(response.token)),
-        map((response) => response.token),
-      );
+    return from(
+      (async () => {
+        if (!this.keycloak.authenticated) {
+          throw new Error('No hay sesión activa en Keycloak');
+        }
+        await this.keycloak.updateToken(30);
+        const token = this.keycloak.token;
+        if (!token) {
+          throw new Error('No se pudo renovar el token');
+        }
+        this.accessToken.set(token);
+        return token;
+      })(),
+    );
   }
 
-  // Al arrancar la app: recupera sesión solo si la cuenta sigue teniendo rol ADMIN
+  // Al arrancar la app: inicializa Keycloak y comprueba que la cuenta tenga rol ADMIN
   async restoreSession(): Promise<void> {
     try {
-      await firstValueFrom(this.refresh());
-      const { user } = await firstValueFrom(
-        this.http.get<{ user: User }>(`${environment.apiUrl}/users/me`),
-      );
-      if (user?.role?.toUpperCase() !== 'ADMIN') {
+      this.keycloak.onTokenExpired = () => {
+        this.refresh().subscribe({
+          error: () => this.clearSession(),
+        });
+      };
+
+      const authenticated = await this.keycloak.init({
+        onLoad: 'check-sso',
+        pkceMethod: 'S256',
+        checkLoginIframe: false,
+      });
+
+      if (!authenticated || !this.keycloak.token) {
         this.clearLocalSession();
         return;
       }
-      localStorage.setItem(USER_KEY, JSON.stringify(user));
+
+      if (!this.keycloak.hasRealmRole('ADMIN')) {
+        this.clearLocalSession();
+        this.deniedMessage.set('Acceso denegado: este panel es exclusivo para administradores.');
+        return;
+      }
+
+      this.accessToken.set(this.keycloak.token);
+      const { user } = await firstValueFrom(
+        this.http.get<{ user: User }>(`${environment.apiUrl}/users/me`),
+      );
+
+      if (user?.role?.toUpperCase() !== 'ADMIN') {
+        this.clearLocalSession();
+        this.deniedMessage.set('Acceso denegado: este panel es exclusivo para administradores.');
+        return;
+      }
+
+      this.deniedMessage.set('');
       this.currentUser.set(user);
     } catch {
       this.clearLocalSession();
     }
   }
 
-  // Cierra la sesión
+  // Cierra la sesión en local y en Keycloak (SSO Single Logout)
   logout(): void {
-    this.http
-      .post(`${this.baseUrl}/logout`, {}, { withCredentials: true })
-      .pipe(finalize(() => this.clearSession()))
-      .subscribe({ error: () => { /* empty */ } });
+    const wasAuthenticated = Boolean(this.keycloak.authenticated);
+    this.clearLocalSession();
+    this.deniedMessage.set('');
+
+    if (wasAuthenticated) {
+      void this.keycloak.logout({
+        redirectUri: `${window.location.origin}/login`,
+      });
+    } else {
+      void this.router.navigate(['/login']);
+    }
   }
 
   clearLocalSession(): void {
     this.accessToken.set(null);
     this.currentUser.set(null);
-    localStorage.removeItem(USER_KEY);
   }
 
   clearSession(): void {
     this.clearLocalSession();
-    this.router.navigate(['/login']);
+    void this.router.navigate(['/login']);
   }
 
   getToken(): string | null {
