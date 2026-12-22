@@ -1,75 +1,67 @@
-import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { Signal, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
 
-import { environment } from '../../../environments/environment';
+import { AuthService } from '../../services/auth.service';
 import { Login } from './login';
 
 describe('Login', () => {
   let fixture: ComponentFixture<Login>;
   let component: Login;
-  let httpMock: HttpTestingController;
-  let navigateByUrl: ReturnType<typeof vi.spyOn>;
+  let deniedError: ReturnType<typeof signal<string>>;
+  let mockAuth: {
+    login: ReturnType<typeof vi.fn>;
+    logout: ReturnType<typeof vi.fn>;
+    accessDeniedError: Signal<string>;
+  };
 
   beforeEach(async () => {
-    localStorage.clear();
+    deniedError = signal('');
+    mockAuth = {
+      login: vi.fn().mockResolvedValue(undefined),
+      logout: vi.fn(),
+      accessDeniedError: deniedError.asReadonly(),
+    };
+
     await TestBed.configureTestingModule({
       imports: [Login],
-      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [{ provide: AuthService, useValue: mockAuth }],
     }).compileComponents();
 
-    httpMock = TestBed.inject(HttpTestingController);
-    navigateByUrl = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
     fixture = TestBed.createComponent(Login);
     component = fixture.componentInstance;
-    await fixture.whenStable();
+    fixture.detectChanges();
   });
 
-  afterEach(() => {
-    httpMock.verify();
-    localStorage.clear();
+  it('calls AuthService.login with returnUrl', async () => {
+    fixture.componentRef.setInput('returnUrl', '/users');
+    await component.login();
+
+    expect(mockAuth.login).toHaveBeenCalledWith('/users');
   });
 
-  it('shows the message of the API when the credentials are wrong', async () => {
-    component.form.setValue({ email: 'admin@example.com', password: 'mala12345' });
-    component.login();
-    httpMock
-      .expectOne(`${environment.apiUrl}/auth/login`)
-      .flush(
-        { message: 'Email o contraseña incorrectos' },
-        { status: 401, statusText: 'Unauthorized' },
-      );
-    await fixture.whenStable();
+  it('shows an error message if redirecting to Keycloak fails', async () => {
+    mockAuth.login.mockRejectedValueOnce(new Error('Keycloak down'));
+    await component.login();
+    fixture.detectChanges();
 
     const alert = (fixture.nativeElement as HTMLElement).querySelector('.alert');
-    expect(alert?.textContent?.trim()).toBe('Email o contraseña incorrectos');
-    expect(navigateByUrl).not.toHaveBeenCalled();
+    expect(alert?.textContent?.trim()).toBe(
+      'No se pudo conectar con Keycloak para iniciar sesión.',
+    );
+    expect(component.redirecting()).toBe(false);
   });
 
-  it('goes back to the page it came from after logging in', () => {
-    fixture.componentRef.setInput('returnUrl', '/users');
-    component.form.setValue({ email: 'admin@example.com', password: 'seminari7' });
-    component.login();
-    httpMock.expectOne(`${environment.apiUrl}/auth/login`).flush({
-      token: 't',
-      refreshToken: 'r',
-      user: { _id: 'u1', name: 'Admin', email: 'admin@example.com', role: 'admin' },
-    });
+  it('shows the access denied message and switch account action for non-admin sessions', () => {
+    deniedError.set('Acceso denegado: este panel es exclusivo para administradores.');
+    fixture.detectChanges();
 
-    expect(navigateByUrl).toHaveBeenCalledWith('/users', { replaceUrl: true });
-  });
+    const alert = (fixture.nativeElement as HTMLElement).querySelector('.alert');
+    expect(alert?.textContent?.trim()).toBe(
+      'Acceso denegado: este panel es exclusivo para administradores.',
+    );
+    expect(component.hasDeniedSession()).toBe(true);
 
-  it('ignores a returnUrl that points outside the app', () => {
-    fixture.componentRef.setInput('returnUrl', 'https://example.com');
-    component.form.setValue({ email: 'admin@example.com', password: 'seminari7' });
-    component.login();
-    httpMock.expectOne(`${environment.apiUrl}/auth/login`).flush({
-      token: 't',
-      refreshToken: 'r',
-      user: { _id: 'u1', name: 'Admin', email: 'admin@example.com', role: 'admin' },
-    });
-
-    expect(navigateByUrl).toHaveBeenCalledWith('/', { replaceUrl: true });
+    component.switchAccount();
+    expect(mockAuth.logout).toHaveBeenCalledTimes(1);
   });
 });

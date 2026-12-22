@@ -24,31 +24,5 @@ export interface UserInput {
   email: string;
   role: UserRole;
   password?: string;
-}
-
-// POST /auth/register
-export interface RegisterRequest {
-  name: string;
-  email: string;
-  password: string;
-}
-
-export interface RegisterResponse {
-  user: User;
-}
-
-// POST /auth/login
-export interface LoginRequest {
-  email: string;
-  password: string;
-}
-// Respuesta de inicio de sesión con el token y los datos públicos de la cuenta.
-export interface LoginResponse {
-  token: string;
-  user: User;
-}
-
-// POST /auth/refresh
-export interface RefreshResponse {
-  token: string;
+  isBanned?: boolean;
 }

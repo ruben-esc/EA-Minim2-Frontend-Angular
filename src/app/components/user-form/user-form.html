@@ -44,7 +44,7 @@
       <input
         type="password"
         formControlName="password"
-        [attr.autocomplete]="id() ? 'new-password' : 'new-password'"
+        autocomplete="new-password"
       />
       @if (form.controls.password.touched && form.controls.password.hasError('required')) {
         <small class="field-error">La contraseña es obligatoria.</small>
@@ -52,6 +52,13 @@
         <small class="field-error">La contraseña debe tener al menos 6 caracteres.</small>
       }
     </label>
+
+    @if (id()) {
+      <label class="inline-checkbox">
+        <input type="checkbox" formControlName="isBanned" />
+        Cuenta suspendida (deshabilita el acceso y cierra sus sesiones en Keycloak)
+      </label>
+    }
 
     <div class="form-actions">
       <button type="submit" [disabled]="form.invalid || saving()">

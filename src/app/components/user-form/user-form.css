@@ -12,3 +12,9 @@ label {
 .field-error {
   color: #b42318;
 }
+
+.inline-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
